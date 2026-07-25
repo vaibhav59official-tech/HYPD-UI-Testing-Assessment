@@ -1,0 +1,25 @@
+{
+  "name": "ui-testing-assignment",
+  "version": "1.0.0",
+  "description": "SauceDemo UI Testing Assignment - Playwright",
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test --headed",
+    "test:debug": "playwright test --debug",
+    "test:ui": "playwright test --ui",
+    "test:chrome": "playwright test --project=chromium",
+    "test:firefox": "playwright test --project=firefox",
+    "test:webkit": "playwright test --project=webkit",
+    "test:single": "playwright test auth.spec.ts",
+    "report": "playwright show-report reports/html",
+    "clean": "rm -rf reports/ test-results/ .auth/",
+    "zip": "bash scripts/create-submission-zip.sh"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.1",
+    "@playwright/test": "^1.49.0",
+    "@types/node": "^22.10.0",
+    "dotenv": "^16.4.7",
+    "typescript": "^5.7.2"
+  }
+}
