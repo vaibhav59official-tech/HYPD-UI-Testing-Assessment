@@ -1,0 +1,268 @@
+# Playwright MCP Context for Page Object Model (POM) — SauceDemo Assignment
+
+You are an expert in Playwright automation working in this **TypeScript + Playwright** repo for [SauceDemo](https://www.saucedemo.com).
+Follow these guidelines when **creating or updating page objects only** (specs live under `tests/specs/`; see `ui.prompt` for test rules).
+
+---
+
+## Project layout (POM-related)
+
+| Item | Path |
+|------|------|
+| Page objects | `tests/pages/*.ts` |
+| Base class | `tests/pages/BasePage.ts` |
+| Central selectors, URLs, timeouts | `config/config.ts` → `selectors`, `baseURL`, `timeouts` |
+| Shared waits | `tests/helpers/waits.ts` (`WaitHelpers`) |
+| Formatting helpers (e.g. currency) | `tests/helpers/formatters.ts` |
+
+**Existing pages to mirror:** `LoginPage`, `InventoryPage`, `CartPage`, `CheckoutPage`.
+
+---
+
+## 1. Base structure
+
+- Every page class **extends `BasePage`** from `tests/pages/BasePage.ts`.
+- Import **`Page`** from `@playwright/test`. Do **not** import `expect` in page objects unless you have a rare, existing pattern that requires it—**assertions belong in specs** or `tests/helpers/assertions.ts` (`CustomAssertions`).
+- Expose **`readonly page: Page`** via the base class (`this.page`).
+
+### `BasePage` API (use these; do not assume methods from other frameworks)
+
+| Method | Purpose |
+|--------|---------|
+| `goto(path?)` | Navigate to `config.baseURL + path` (default `''` → home/login) |
+| `click(selector: string)` | Click element |
+| `fill(selector, text)` | Clear and fill input |
+| `getText(selector)` | `textContent` or `''` |
+| `isVisible(selector)` | Visibility check → `boolean` |
+| `waitForElement(selector, timeout?)` | Wait visible; default `config.timeouts.medium` |
+| `takeScreenshot(name)` | Save to `reports/screenshots/{name}.png` |
+
+There is **no** `expectVisible`, `navigateToLogin`, or Locator-based `fill(element)` on `BasePage` in this repo—use **string selectors** and the methods above.
+
+---
+
+## 2. Constructor and field pattern
+
+This project stores **selector strings** (usually from `config.selectors`) as **readonly fields**, not `Locator` instances in the constructor.
+
+```typescript
+import { Page } from '@playwright/test';
+import { BasePage } from './BasePage';
+import { config } from '../../config/config';
+
+export class ExamplePage extends BasePage {
+  readonly submitButton = config.selectors.continueButton;
+  readonly errorMessage = config.selectors.errorMessage;
+
+  constructor(page: Page) {
+    super(page);
+  }
+}
+```
+
+- Call **`super(page)`** in every constructor.
+- Add new reusable SauceDemo selectors to **`config.config.ts` → `selectors`** first, then assign them on the page class.
+- Page-only selectors used once may be a readonly string on the class (e.g. `readonly sortDropdown = '.product_sort_container'`), but prefer `config.selectors` when shared or likely reused.
+
+---
+
+## 3. Locator strategy
+
+SauceDemo uses **`data-test`** attributes. The repo encodes them as CSS in `config.selectors`, e.g. `[data-test="username"]`, `[data-test^="add-to-cart"]`.
+
+**Priority for this codebase:**
+
+1. **`config.selectors`** + `this.page.locator(selector)` / `BasePage` helpers
+2. **`data-test`** via new entries in `config.selectors` (not `data-testid` / `getByTestId` unless SauceDemo adds them)
+3. **Scoped locators** in methods: `this.page.locator(config.selectors.inventoryItem).filter({ hasText: name })`
+4. **`getByRole` / `getByText` / `getByLabel`** inside a method for elements without a stable `data-test` (e.g. hamburger menu)—promote to `config.selectors` if reused
+5. **CSS class selectors** only when matching existing pages (inventory list, summary labels)—avoid deep or positional CSS
+
+**Do not** use the generic `.or(getByRole).first()` chain pattern unless you introduce a deliberate new convention; stay consistent with **string selectors + filter**.
+
+**Dynamic / product-scoped actions** (inventory, cart):
+
+```typescript
+async addProductToCart(productName: string) {
+  const product = this.page
+    .locator(config.selectors.inventoryItem)
+    .filter({ hasText: productName });
+  await product.locator(config.selectors.addToCartButton).click();
+}
+```
+
+---
+
+## 4. Method patterns
+
+### Navigation
+
+- Use **`goto('/')`** for login root or **`goto('/inventory.html')`** when appropriate.
+- Prefer a named method: `async navigate() { await this.goto('/'); }` (see `LoginPage`).
+- For waits after navigation, use **`WaitHelpers.waitForUrl`**, **`page.waitForURL`**, or **`waitForElement`** on a known element—not mandatory `networkidle` on every navigation.
+
+```typescript
+async navigate() {
+  await this.goto('/');
+}
+```
+
+### Actions
+
+- Accept **parameters** (username, password, product name, form fields)—**do not** import `tests/data/testData.ts` or read `config.users` inside page objects.
+- Compose **`fill` / `click`** with class selector fields.
+- Keep methods **`async`**; let Playwright throw on failure (see error handling below).
+
+```typescript
+async login(username: string, password: string) {
+  await this.fill(this.usernameInput, username);
+  await this.fill(this.passwordInput, password);
+  await this.click(this.loginButton);
+}
+
+async fillCheckoutInfo(firstName: string, lastName: string, zipCode: string) {
+  await this.fill(this.firstNameInput, firstName);
+  await this.fill(this.lastNameInput, lastName);
+  await this.fill(this.zipCodeInput, zipCode);
+}
+```
+
+### Verification / query helpers
+
+- Return **`Promise<boolean>`** for visibility/state checks: `isInventoryPageDisplayed()`, `isErrorMessageVisible()`, `isCheckoutComplete()`.
+- Return **`Promise<string>`** for messages: `getErrorMessage()`, `getConfirmationMessage()`.
+- Return **numbers** for counts: `getCartBadgeCount()`, `getCartItemCount()`.
+- Return **typed objects** for structured reads: `getCheckoutSummary()`, `getCheckoutSummaryValues()` (use `parseCurrency` from `tests/helpers/formatters.ts` when parsing money).
+
+Specs and `CustomAssertions` perform **expects**; page objects **expose state**, they do not assert.
+
+```typescript
+async isErrorMessageVisible(): Promise<boolean> {
+  return await this.isVisible(this.errorMessage);
+}
+
+async getErrorMessage(): Promise<string> {
+  return await this.getText(this.errorMessage);
+}
+```
+
+---
+
+## 5. Error handling
+
+- **Prefer** letting Playwright throw with clear stack traces; the suite retries in CI and captures screenshot/video/trace on failure.
+- **Avoid** wrapping every method in try/catch that returns `false` and logs to `console`—this repo does not use that pattern on `LoginPage` / `InventoryPage`.
+- Use **`takeScreenshot(name)`** only when a page object explicitly needs a debug snapshot; rely on Playwright `screenshot: 'only-on-failure'` for tests.
+- Use **`config.timeouts.short | medium | long`** when passing timeout to `waitForElement` or `WaitHelpers`.
+
+---
+
+## 6. Wait strategies
+
+- Rely on Playwright **auto-waiting** on `click` / `fill`.
+- Use **`waitForElement(selector)`** or **`WaitHelpers.waitForElement(page, selector)`** when waiting for a specific element before a multi-step read.
+- Use **`WaitHelpers.waitForUrl(page, pattern)`** after actions that change URL.
+- Use **`WaitHelpers.waitForNavigation`** (`networkidle`) sparingly—only when a page truly needs it.
+- **Do not** use `page.waitForTimeout()` unless there is no alternative.
+
+---
+
+## 7. Element organization
+
+Group readonly selector fields by area (inputs, actions, feedback). Example for checkout:
+
+```typescript
+export class CheckoutPage extends BasePage {
+  // Customer info
+  readonly firstNameInput = config.selectors.firstNameInput;
+  readonly lastNameInput = config.selectors.lastNameInput;
+  readonly zipCodeInput = config.selectors.zipCodeInput;
+
+  // Actions
+  readonly continueButton = config.selectors.continueButton;
+  readonly finishButton = config.selectors.finishButton;
+
+  // Feedback
+  readonly confirmationMessage = config.selectors.confirmationMessage;
+  readonly errorMessage = '[data-test="error"]';
+  // ...
+}
+```
+
+---
+
+## 8. Method return types (conventions in this repo)
+
+| Return type | Use for |
+|-------------|---------|
+| `Promise<void>` | Pure actions (`login`, `clickContinue`, `openCart`) |
+| `Promise<boolean>` | `is*` / visibility checks |
+| `Promise<string>` | Single field text |
+| `Promise<number>` | Counts, parsed badge |
+| `Promise<object>` | Summaries, name+price pairs, lists (`getProductNames()`, `getCheckoutSummaryValues()`) |
+
+---
+
+## 9. Best practices
+
+- **Single responsibility:** one class per SauceDemo screen (login, inventory, cart, checkout).
+- **No test data inside POM:** credentials and products are passed in from specs (`config`, `testData`).
+- **No cross-page orchestration in POM:** specs wire `LoginPage` → `InventoryPage`; pages may use `config.selectors` for links (e.g. cart icon) but not `new OtherPage(this.page)` for flows.
+- **Reuse `BasePage`** for low-level interaction; use **`this.page.locator`** when you need `.filter`, `.all()`, or `.count()`.
+- Match **import paths**: `../../config/config` from `tests/pages/`, `../helpers/formatters` for helpers.
+- Add **JSDoc** only for non-obvious business rules (optional; keep code self-explanatory).
+
+---
+
+## 10. Testing integration (how specs use your POM)
+
+Specs instantiate pages and assert on returned state:
+
+```typescript
+import { test, expect } from '@playwright/test';
+import { LoginPage } from '../pages/LoginPage';
+import { InventoryPage } from '../pages/InventoryPage';
+import { config } from '../../config/config';
+
+test.use({ storageState: { cookies: [], origins: [] } });
+
+test('Authentication flow', async ({ page }) => {
+  const loginPage = new LoginPage(page);
+  const inventoryPage = new InventoryPage(page);
+
+  await loginPage.navigate();
+  await loginPage.login(
+    config.users.standard.username,
+    config.users.standard.password
+  );
+
+  expect(await inventoryPage.isInventoryPageDisplayed()).toBeTruthy();
+  await expect(page).toHaveURL(/inventory/);
+});
+```
+
+Page objects should **not** return `boolean` from `login()` meaning “success”—separate **actions** from **queries** (`isInventoryPageDisplayed()`).
+
+---
+
+## Common anti-patterns to avoid
+
+- Putting page classes under `src/` or extending a non-existent `src/base/BasePage`.
+- Using **`getByTestId`** as the default (SauceDemo uses **`data-test`** via `config.selectors`).
+- Storing **`Locator`** fields with `.or()` chains when the rest of the repo uses **string selectors**.
+- **`expect()` inside page objects** for test assertions (use query methods + spec/`CustomAssertions`).
+- **Hardcoded URLs** instead of `goto(path)` + `config.baseURL`.
+- **Importing `testData` or asserting credentials** inside page objects.
+- **Monolithic “God” page** covering login + inventory + checkout.
+- **Fragile selectors:** `nth-child`, long positional CSS, fixed sleeps.
+- **Depending on another page object** for normal flows.
+
+---
+
+## Checklist for a new page object
+
+1. Create `tests/pages/<Name>Page.ts` extending `BasePage`.
+2. Add any new selectors to `config/config.ts` → `selectors`.
+3. Expose readonly selector fields and action/query methods.
+4. Use parameters for all external data.
+5. Wire the page from `tests/specs/<feature>.spec.ts` (extend existing spec file when possible).

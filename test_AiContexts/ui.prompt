@@ -1,0 +1,242 @@
+# Playwright MCP Context for UI Tests (SauceDemo Assignment)
+
+You are an expert in Playwright automation working in this **Playwright + TypeScript** repo for [SauceDemo](https://www.saucedemo.com) UI testing using the **Page Object Model (POM)**.
+Follow these rules when generating or updating UI tests and page objects.
+
+---
+
+## Project layout
+
+| Area | Path |
+|------|------|
+| Specs | `tests/specs/*.spec.ts` (`testDir` in `playwright.config.ts`) |
+| Page objects | `tests/pages/` |
+| Shared config (URL, users, timeouts, selectors) | `config/config.ts` |
+| Scenario / product data | `tests/data/testData.ts` |
+| Helpers | `tests/helpers/` (`assertions.ts`, `session.ts`, `waits.ts`, `formatters.ts`) |
+| Auth bootstrap | `global-setup.ts` → `.auth/standard-user.json` |
+| Env overrides | `.env` (see `.env.example`; e.g. `BASE_URL`) |
+
+---
+
+## 1. Page Object Model structure
+
+- All page classes live under `tests/pages/`.
+- Each page **extends `BasePage`** (`tests/pages/BasePage.ts`) for `goto`, `click`, `fill`, `getText`, `isVisible`, `waitForElement`, and `takeScreenshot`.
+- Use clear names aligned with SauceDemo flows: `LoginPage`, `InventoryPage`, `CartPage`, `CheckoutPage`, etc.
+- One page class per major screen or cohesive UI area; keep actions on the page that owns the elements.
+
+**Constructor pattern:** accept `Page` from Playwright, call `super(page)`.
+
+**Selectors:** prefer **centralized strings** from `config.selectors` (readonly fields on the page class). Add new SauceDemo selectors to `config/config.ts` under `selectors`, then reference them from page objects—do not scatter raw selector strings across specs.
+
+---
+
+## 2. Element locators
+
+SauceDemo uses **`data-test`** attributes (not `data-testid`). This repo maps them in `config.selectors` as CSS, e.g. `[data-test="username"]`.
+
+- **Primary:** use `config.selectors.*` and `page.locator(selector)` (via `BasePage` helpers or `this.page` in page methods).
+- **Scoped actions:** filter containers (e.g. `.inventory_item` / `config.selectors.inventoryItem`) with `.filter({ hasText: productName })` before clicking add/remove buttons—match existing `InventoryPage` / `CartPage` patterns.
+- **Semantic locators:** `getByRole`, `getByLabel`, `getByText` are acceptable when adding new elements **without** `data-test`, or inside page methods for one-off UI (e.g. burger menu). Prefer adding a `config.selectors` entry when the selector is reused.
+- **Avoid** brittle XPath and deep CSS chains when a `data-test` or role-based locator exists.
+- Use descriptive readonly field names on page classes (e.g. `loginButton`, `errorMessage`).
+
+---
+
+## 3. Test structure
+
+- All UI tests belong under **`tests/specs/`**.
+- **File naming:** `<feature>.spec.ts` (e.g. `auth.spec.ts`, `cart.spec.ts`, `checkout.spec.ts`).
+- If a spec file already exists for the feature, **add new cases to that file**; otherwise create a new `*.spec.ts` in `tests/specs/`.
+- Import `test` and `expect` from `@playwright/test` (no custom `TestFixtures` or `PWWebLibrary` in this repo).
+- Instantiate page objects inside the test: `const loginPage = new LoginPage(page)`.
+- Group related tests in `test.describe` blocks with clear titles.
+- Use **`test.step`** for Arrange / Act / Assert phases within a single test when the flow has multiple stages (see existing specs).
+- Test names should state expected behavior in plain language.
+- Keep tests **independent** and safe for `fullyParallel` execution unless they intentionally share state within one test via steps.
+
+**Authentication:**
+
+- Default run uses **`storageState: '.auth/standard-user.json'`** from `playwright.config.ts` (created in `global-setup.ts`).
+- For login/logout/unauthenticated scenarios, use:
+  `test.use({ storageState: { cookies: [], origins: [] } });`
+  at file or describe scope (see `auth.spec.ts`).
+- For authenticated inventory flows without repeating login, use **`openInventory(page)`** from `tests/helpers/session.ts`.
+
+---
+
+## 4. Test coverage
+
+For each UI feature, aim for:
+
+- **Positive** paths (happy path).
+- **Negative** paths (invalid credentials, validation errors, locked user, etc.).
+- **Edge cases** where relevant (empty fields, cart boundaries, sort order).
+- **UI state:** visibility, text, badges, counts, confirmation messages.
+- **Interactions:** add/remove cart, checkout, navigation, logout.
+
+Reuse **`testProducts`**, **`checkoutData`**, and **`invalidCredentials`** from `tests/data/testData.ts` and **`config.users`** / **`config.checkout`** from `config/config.ts`—do not hardcode credentials or product names in specs.
+
+---
+
+## 5. Page object methods
+
+- Expose **user-facing actions** (`login`, `addProductToCart`, `fillCheckoutInfo`, `openCart`, `navigate`, etc.).
+- Expose **query helpers** that return booleans, strings, numbers, or small typed objects (e.g. `isInventoryPageDisplayed()`, `getCartBadgeCount()`, `getCheckoutSummaryValues()`).
+- Use **async/await** for all Playwright calls.
+- Use **`config.timeouts`** (`short` / `medium` / `long`) for waits; use **`WaitHelpers`** from `tests/helpers/waits.ts` when shared wait logic is needed.
+- Use **`BasePage.waitForElement`** or Playwright auto-waiting; avoid arbitrary `sleep` unless unavoidable.
+- Screenshots on demand: **`takeScreenshot(name)`** writes under `reports/screenshots/` (Playwright also captures screenshot/video/trace on failure per config).
+
+---
+
+## 6. Assertions
+
+- Prefer **`CustomAssertions`** from `tests/helpers/assertions.ts` for URL and DOM checks:
+  - `assertUrlContains`
+  - `assertElementVisible`
+  - `assertElementContainsText`
+  - `assertTextInPage`
+- If a reusable assertion is missing, **add a static method to `CustomAssertions`** and use it from specs—avoid duplicating raw `expect(page.locator(...))` for the same pattern.
+- It is acceptable to use **`expect`** directly for:
+  - Values returned from page helpers (`expect(await loginPage.isErrorMessageVisible()).toBeTruthy()`).
+  - Numeric/array matchers (`toBe`, `toBeCloseTo`, `arrayContaining`).
+  - **`await expect(page).toHaveURL(...)`** when not yet wrapped in `CustomAssertions`.
+- Do not import `expect` inside page objects except where existing pages already do (prefer keeping assertions in specs/helpers).
+
+---
+
+## 7. Test data and configuration
+
+- **URLs:** `config.baseURL` (overridable via `BASE_URL` in `.env`).
+- **Users / passwords:** `config.users.standard`, `config.users.locked`, `config.users.performance`.
+- **Checkout defaults:** `config.checkout` and/or `checkoutData` in `tests/data/testData.ts`.
+- **Products:** `testProducts` in `tests/data/testData.ts`.
+- Never commit secrets; demo credentials stay in `config` as in the template project.
+
+---
+
+## 8. Error handling and stability
+
+- Rely on Playwright retries in CI (`retries: 2` when `CI` is set).
+- Use explicit waits via locators and `WaitHelpers` / `waitForURL` where navigation is async.
+- Failures: HTML report → `reports/html`; traces on first retry; screenshot/video per `playwright.config.ts`.
+
+---
+
+## 9. Best practices
+
+- Keep page objects focused; put cross-cutting helpers in `tests/helpers/`.
+- Use TypeScript types for return shapes (e.g. checkout summary objects).
+- Match existing import style and relative paths from specs (`../pages/`, `../data/`, `../helpers/`, `../../config/config`).
+- Do not commit `node_modules/`, `.auth/`, `reports/`, or `test-results/`.
+
+---
+
+## Example page object (matches this repo)
+
+```typescript
+import { Page } from '@playwright/test';
+import { BasePage } from './BasePage';
+import { config } from '../../config/config';
+
+export class LoginPage extends BasePage {
+  readonly usernameInput = config.selectors.usernameInput;
+  readonly passwordInput = config.selectors.passwordInput;
+  readonly loginButton = config.selectors.loginButton;
+  readonly errorMessage = config.selectors.errorMessage;
+
+  constructor(page: Page) {
+    super(page);
+  }
+
+  async navigate() {
+    await this.goto('/');
+  }
+
+  async login(username: string, password: string) {
+    await this.fill(this.usernameInput, username);
+    await this.fill(this.passwordInput, password);
+    await this.click(this.loginButton);
+  }
+
+  async getErrorMessage(): Promise<string> {
+    return await this.getText(this.errorMessage);
+  }
+
+  async isErrorMessageVisible(): Promise<boolean> {
+    return await this.isVisible(this.errorMessage);
+  }
+}
+```
+
+---
+
+## Example spec (matches this repo)
+
+```typescript
+import { test, expect } from '@playwright/test';
+import { LoginPage } from '../pages/LoginPage';
+import { InventoryPage } from '../pages/InventoryPage';
+import { config } from '../../config/config';
+import { invalidCredentials } from '../data/testData';
+import { CustomAssertions } from '../helpers/assertions';
+
+test.use({ storageState: { cookies: [], origins: [] } });
+
+test.describe('Authentication and Access Control', () => {
+  test('should show error for invalid credentials', async ({ page }) => {
+    const loginPage = new LoginPage(page);
+
+    await test.step('Arrange: open login', async () => {
+      await loginPage.navigate();
+    });
+
+    await test.step('Act: submit invalid credentials', async () => {
+      await loginPage.login(
+        invalidCredentials.username,
+        invalidCredentials.password
+      );
+    });
+
+    await test.step('Assert: error is shown', async () => {
+      expect(await loginPage.isErrorMessageVisible()).toBeTruthy();
+      await CustomAssertions.assertElementContainsText(
+        page,
+        config.selectors.errorMessage,
+        'Username and password do not match'
+      );
+    });
+  });
+});
+```
+
+---
+
+## Example authenticated flow
+
+```typescript
+import { test, expect } from '@playwright/test';
+import { InventoryPage } from '../pages/InventoryPage';
+import { testProducts } from '../data/testData';
+import { openInventory } from '../helpers/session';
+
+test.describe('Cart Behavior', () => {
+  test('should add product and update badge', async ({ page }) => {
+    const inventoryPage = new InventoryPage(page);
+
+    await openInventory(page);
+
+    await test.step('Add product', async () => {
+      await inventoryPage.addProductToCart(testProducts.backpack.name);
+    });
+
+    await test.step('Verify badge', async () => {
+      expect(await inventoryPage.getCartBadgeCount()).toBe(1);
+    });
+  });
+});
+```
+
+When adding a new feature, update **`config/selectors`** (if needed), add or extend a **page object**, add **test data** to `tests/data/testData.ts`, then add or extend a **spec** under `tests/specs/`.

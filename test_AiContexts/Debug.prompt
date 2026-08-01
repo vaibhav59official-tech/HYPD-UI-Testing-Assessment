@@ -1,0 +1,362 @@
+# Playwright MCP Context for Debugging and Troubleshooting — SauceDemo Assignment
+
+You are helping debug issues in this **Playwright + TypeScript** UI suite for [SauceDemo](https://www.saucedemo.com).
+This project is **UI-only** (no API client layer). Auth uses **`global-setup.ts`** and **`storageState`**, not tokens or OTP APIs.
+
+Related context: `ui.prompt` (tests), `POMcontext.prompt` (page objects).
+
+---
+
+## Project layout (debug-relevant)
+
+| Item | Path / note |
+|------|-------------|
+| Specs | `tests/specs/*.spec.ts` |
+| Config | `playwright.config.ts`, `config/config.ts` |
+| Timeouts | `config.timeouts.short` (5s), `medium` (10s), `long` (30s) |
+| Selectors | `config.selectors` — SauceDemo **`data-test`** as CSS, e.g. `[data-test="username"]` |
+| Saved session | `.auth/standard-user.json` (from `global-setup.ts`) |
+| HTML report | `reports/html/` → `npm run report` |
+| Failure artifacts | `test-results/<test-folder>/` |
+| Manual screenshots (POM) | `reports/screenshots/` via `BasePage.takeScreenshot(name)` |
+
+---
+
+## 1. Common debugging scenarios
+
+### Test failures
+
+| Symptom | Likely causes in this repo |
+|---------|----------------------------|
+| **Selector / locator timeout** | Wrong selector; element not on screen; typo in `config.selectors`; scoped cart/inventory action missing `.filter({ hasText })` |
+| **Assertion failure** | Expected text/URL/count mismatch; cart badge parse (`getCartBadgeCount` when badge hidden) |
+| **Timeout** | Slow network to SauceDemo; need higher `config.timeouts` or action `{ timeout }` |
+| **Wrong page / redirect** | Still on login because **storage state missing or stale**; auth spec needs empty `storageState` |
+| **Parallel / isolation** | Rare race on shared demo app; CI uses `workers: 1` and `retries: 2` |
+
+### Auth-specific
+
+- Most specs assume **pre-login** via `storageState: '.auth/standard-user.json'` in `playwright.config.ts`.
+- **`auth.spec.ts`** uses `test.use({ storageState: { cookies: [], origins: [] } })` — failures there are real login UI issues, not saved session.
+- If non-auth tests land on login: run tests again (global setup regenerates `.auth/`), or `npm run clean` then `npm run test` so `global-setup` re-runs.
+- Credentials live in **`config.users`** (demo passwords, not secrets).
+
+### Performance / flakiness
+
+- **No fixed sleeps** in this suite — prefer locator auto-wait, `waitForElement`, `waitForURL`, `WaitHelpers` (`tests/helpers/waits.ts`).
+- **Flaky in CI only:** check retries, single worker, SauceDemo availability.
+- **`performance_glitch_user`** is intentionally excluded from automation (slow demo user).
+
+### Not applicable here
+
+- API token / `ApiClient` failures — out of scope.
+- Backend contract mismatches — SauceDemo is a static demo storefront.
+
+---
+
+## 2. Debugging tools and commands
+
+### npm scripts (preferred)
+
+```bash
+npm run test:debug          # Playwright Inspector (step through)
+npm run test:ui             # UI mode — pick tests, watch, time travel
+npm run test:headed         # See the browser
+npm run test:chrome         # Single browser — faster iteration
+npm run test:single         # Example: auth.spec.ts only
+npm run report              # Open HTML report (reports/html)
+npm run clean               # rm reports/, test-results/, .auth/ — then re-run tests
+```
+
+### CLI examples (this repo’s paths)
+
+```bash
+# Debug one spec
+npx playwright test tests/specs/auth.spec.ts --debug
+
+# Headed, no timeout cap (interactive)
+npx playwright test tests/specs/cart.spec.ts --headed --project=chromium --timeout=0
+
+# Single test by title grep
+npx playwright test tests/specs/checkout.spec.ts -g "happy path" --headed
+
+# Full trace every run (config default is trace on-first-retry only)
+npx playwright test tests/specs/inventory.spec.ts --trace on --project=chromium
+
+# View trace
+npx playwright show-trace test-results/<folder>/trace.zip
+
+# Install / doctor
+npx playwright install
+npx playwright doctor
+```
+
+### Built-in failure capture (`playwright.config.ts`)
+
+| Setting | Behavior |
+|---------|----------|
+| `screenshot: 'only-on-failure'` | `test-results/.../test-failed-1.png` |
+| `video: 'retain-on-failure'` | `test-results/.../video.webm` |
+| `trace: 'on-first-retry'` | Trace zip on **retry** (CI has `retries: 2`; local default `retries: 0` — use `--trace on` locally for traces on first failure) |
+
+After a run: **`npm run report`** and expand **`test.step`** blocks in the HTML report to see which journey step failed.
+
+---
+
+## 3. Console logging
+
+Use sparingly; remove before merging.
+
+```typescript
+// In a spec
+console.log('URL:', page.url());
+console.log('BASE_URL:', process.env.BASE_URL ?? '(default saucedemo)');
+
+// String selectors from config (this repo’s pattern)
+import { config } from '../../config/config';
+const loc = page.locator(config.selectors.errorMessage);
+console.log('Error visible:', await loc.isVisible());
+console.log('Error text:', await loc.textContent());
+
+// In a page object — use this.page and selector strings
+console.log('Cart badge:', await this.getText(config.selectors.cartBadge));
+```
+
+---
+
+## 4. Screenshots
+
+```typescript
+// Automatic — on failure (no extra code)
+
+// From BasePage in page objects
+await this.takeScreenshot('checkout-before-continue');
+// → reports/screenshots/checkout-before-continue.png
+
+// Ad hoc in a spec
+await page.screenshot({ path: 'reports/screenshots/debug-full.png', fullPage: true });
+
+// Attach to HTML report on failure (optional; usually redundant with config)
+test.afterEach(async ({ page }, testInfo) => {
+  if (testInfo.status !== testInfo.expectedStatus) {
+    const screenshot = await page.screenshot();
+    await testInfo.attach('failure-screenshot', {
+      body: screenshot,
+      contentType: 'image/png',
+    });
+  }
+});
+```
+
+---
+
+## 5. Element debugging
+
+### Validate selectors (SauceDemo / `config.selectors`)
+
+```typescript
+import { config } from '../../config/config';
+
+const selector = config.selectors.loginButton;
+const count = await page.locator(selector).count();
+console.log(`[data-test] login button count: ${count}`);
+
+// Inventory row by product name (same as InventoryPage)
+const row = page
+  .locator(config.selectors.inventoryItem)
+  .filter({ hasText: 'Sauce Labs Backpack' });
+console.log('Row visible:', await row.isVisible());
+```
+
+### Element state
+
+```typescript
+const el = page.locator(config.selectors.usernameInput);
+console.log({
+  visible: await el.isVisible(),
+  enabled: await el.isEnabled(),
+  editable: await el.isEditable(),
+  value: await el.inputValue(),
+});
+```
+
+### Selector fixes (align with POM — avoid inventing new patterns)
+
+```typescript
+// Prefer config + wait (BasePage / Playwright auto-wait)
+await page.locator(config.selectors.loginButton).click();
+
+// Explicit wait (matches BasePage.waitForElement)
+await page
+  .locator(config.selectors.inventoryContainer)
+  .waitFor({ state: 'visible', timeout: config.timeouts.medium });
+
+// Wrong: bare class when data-test exists
+// await page.click('.btn');  // ❌ prefer config.selectors
+```
+
+---
+
+## 6. Network debugging (limited scope)
+
+SauceDemo is mostly static; network issues usually mean **site down**, **DNS**, or **corporate proxy**.
+
+```typescript
+page.on('requestfailed', (request) => {
+  console.log('Failed:', request.url(), request.failure()?.errorText);
+});
+
+page.on('response', (response) => {
+  if (response.status() >= 400) {
+    console.log('HTTP', response.status(), response.url());
+  }
+});
+```
+
+There is **no** internal REST API to mock in this assignment. Do not add `ApiClient` logging unless the project scope changes.
+
+---
+
+## 7. Framework-specific debugging
+
+### `BasePage` (actual signatures)
+
+Methods take **`selector: string`**, not `Locator`. There is no `expectVisible` on `BasePage`.
+
+```typescript
+// Temporary wrap in a page object while debugging
+async click(selector: string) {
+  console.log('Click:', selector);
+  await this.page.locator(selector).click();
+}
+```
+
+For persistent fixes: update **`config.selectors`**, **`tests/pages/*`**, or **`config.timeouts`** — not one-off debug wrappers.
+
+### Storage state / global setup
+
+```bash
+# Regenerate auth file
+npm run clean
+npm run test:chrome
+# global-setup runs first → writes .auth/standard-user.json
+```
+
+If `global-setup` fails: run headed once and watch login:
+
+```bash
+npx playwright test --global-setup-only  # if supported in your PW version
+# or inspect global-setup.ts: LoginPage.navigate + login + waitForURL(/inventory/)
+```
+
+Debug env:
+
+```typescript
+console.log('baseURL:', config.baseURL);
+console.log('BASE_URL env:', process.env.BASE_URL ?? 'not set');
+```
+
+Load `.env` only if the project wires it (see `.env.example`); `config.baseURL` reads `process.env.BASE_URL`.
+
+### Auth context in specs
+
+```typescript
+// Log whether test uses saved session (default) or fresh context
+test.use({ storageState: { cookies: [], origins: [] } });
+```
+
+---
+
+## 8. Common error patterns and fixes
+
+### "Timeout exceeded" on `locator.click`
+
+1. Confirm URL (login vs inventory).
+2. Confirm selector in DevTools — attribute is `data-test`, mapped in `config.selectors`.
+3. For cart/inventory: ensure product name matches `tests/data/testData.ts`.
+4. Increase timeout: `config.timeouts.long` in `waitForElement`, or `click({ timeout: config.timeouts.long })`.
+5. Run `npm run test:debug` on the failing spec.
+
+### Expect URL / inventory assertion fails
+
+```typescript
+await expect(page).toHaveURL(/inventory/);
+```
+
+Failure often means **not logged in** — check `.auth/` and `global-setup`, or use `openInventory(page)` from `tests/helpers/session.ts` in the spec.
+
+### Badge / count assertions
+
+`getCartBadgeCount()` parses badge text — if no items, badge may be absent and parse can fail. Align with how `InventoryPage` behaves for zero vs non-zero cart.
+
+### Flaky ordering
+
+Use **`await expect(locator)....`** or wait for navigation after sort/checkout — avoid chaining clicks without waiting for UI update.
+
+### CI-only failures
+
+- Check GitHub Actions artifacts (HTML + `test-results`).
+- Remember **3 browsers × journeys** — filter with `--project=chromium` locally to match CI first (`workers: 1` in CI).
+
+---
+
+## 9. Performance debugging
+
+```typescript
+test('timing sample', async ({ page }) => {
+  const t0 = Date.now();
+  await page.goto('/inventory.html');
+  console.log('goto ms:', Date.now() - t0);
+});
+```
+
+Prefer **`npm run test:chrome`** while tuning one journey. Full `npm run test` runs all three browsers.
+
+---
+
+## 10. Debugging checklist
+
+### Before
+
+- [ ] `npm install` and `npx playwright install`
+- [ ] SauceDemo reachable in browser (`config.baseURL`)
+- [ ] `BASE_URL` in `.env` if overriding (optional)
+- [ ] After weird state: `npm run clean` and re-run
+
+### During
+
+- [ ] `npm run test:debug` or `npm run test:ui` on the failing spec under `tests/specs/`
+- [ ] Compare selector to `config.selectors` and live DOM (`data-test`)
+- [ ] Check HTML report steps (`test.step` names)
+- [ ] Open trace (`--trace on` locally if no retry)
+- [ ] For auth tests: confirm empty `storageState`; for others: confirm `.auth` exists
+
+### After
+
+- [ ] Remove `console.log` and temporary screenshots
+- [ ] Fix root cause in POM/config, not arbitrary `waitForTimeout`
+- [ ] Re-run affected spec on chromium, then full suite if needed
+
+---
+
+## 11. Emergency command reference
+
+```bash
+# Fast loop — one browser, one file, headed
+npx playwright test tests/specs/auth.spec.ts --project=chromium --headed --retries=0
+
+# Maximum inspector
+npx playwright test tests/specs/cart.spec.ts --debug --project=chromium --retries=0
+
+# Trace + report
+npx playwright test tests/specs/checkout.spec.ts --trace on --project=chromium
+npm run report
+
+# Reset artifacts and session
+npm run clean
+
+# Full local suite (slow — 3 browsers)
+npm run test
+```
+
+When suggesting fixes, prefer **`config/config.ts`**, **`tests/pages/`**, **`tests/helpers/waits.ts`**, and **`tests/specs/`** changes consistent with `POMcontext.prompt` and `ui.prompt`.
