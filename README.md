@@ -4,7 +4,7 @@ Automated UI test suite for the [SauceDemo](https://www.saucedemo.com) applicati
 
 **Author:** Vaibhav Singh · **GitHub:** [vaibhav59official-tech](https://github.com/vaibhav59official-tech)
 
-![Playwright Tests](https://github.com/vaibhav59official-tech/HYPD--UI-Testing-Assessment-/actions/workflows/tests.yml/badge.svg)
+![Playwright Tests](https://github.com/vaibhav59official-tech/UI-Testing/actions/workflows/tests.yml/badge.svg)
 
 > **Reviewer quick start:** See [SUBMISSION.md](SUBMISSION.md) for setup, execution steps, assumptions, and known issues.
 
@@ -63,8 +63,8 @@ npx playwright install
 ### From Git repository
 
 ```bash
-git clone https://github.com/vaibhav59official-tech/HYPD--UI-Testing-Assessment-.git
-cd HYPD--UI-Testing-Assessment-
+git clone https://github.com/vaibhav59official-tech/UI-Testing.git
+cd UI-Testing
 npm install
 npx playwright install
 ```
@@ -123,7 +123,7 @@ Storage state speeds up tests; it does not replace authentication coverage.
 ## Project Structure
 
 ```
-HYPD--UI-Testing-Assessment-/
+UI-Testing/
 ├── config/
 │   └── config.ts
 ├── tests/
@@ -298,7 +298,7 @@ Triggers on push and pull requests to `main`.
 |------|---------|
 | **Format** | GitHub repository or ZIP archive |
 | **Email subject** | `SDET UI Testing Assignment - Vaibhav Singh` |
-| **Repository** | [github.com/vaibhav59official-tech/HYPD--UI-Testing-Assessment-](https://github.com/vaibhav59official-tech/HYPD--UI-Testing-Assessment-) |
+| **Repository** | [github.com/vaibhav59official-tech/UI-Testing](https://github.com/vaibhav59official-tech/UI-Testing) |
 | **Branch to review** | `main` |
 | **Local OS** | macOS Sequoia 15.x |
 | **Primary browser** | Google Chrome (Playwright Chromium) |

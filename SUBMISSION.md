@@ -2,7 +2,7 @@
 
 **Candidate:** Vaibhav Singh  
 **GitHub:** [vaibhav59official-tech](https://github.com/vaibhav59official-tech)  
-**Repository:** [HYPD--UI-Testing-Assessment-](https://github.com/vaibhav59official-tech/HYPD--UI-Testing-Assessment-)  
+**Repository:** [UI-Testing](https://github.com/vaibhav59official-tech/UI-Testing)  
 **Branch to review:** `main`
 
 ## Email Subject
@@ -23,8 +23,8 @@ SDET UI Testing Assignment - Vaibhav Singh
 ## Setup & Run
 
 ```bash
-git clone https://github.com/vaibhav59official-tech/HYPD--UI-Testing-Assessment-.git
-cd HYPD--UI-Testing-Assessment-
+git clone https://github.com/vaibhav59official-tech/UI-Testing.git
+cd UI-Testing
 npm install
 npx playwright install
 npm run test
